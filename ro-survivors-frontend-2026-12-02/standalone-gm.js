@@ -179,3 +179,104 @@ btn.onclick = toggle;
 addEventListener("keydown", e => {
   if (e.key === "F9" || e.key === "`") { e.preventDefault(); toggle(); }
 });
+
+// ── 中文翻譯覆寫（皮皮版）────────────────────────────────────────────
+// 遊戲部分名稱（寵物/MVP/魔物）只有英文，這裡用 MutationObserver 做
+// 保守的文字節點替換：只換字典裡的已知名稱，跳過聊天、輸入框與 GM 面板，
+// 不動遊戲邏輯與存檔。台灣 RO 譯名為主。
+const GM_I18N = {
+  // 寵物（assets/sprites/*_pet）
+  "Picky":"小雞","Poring":"波利","Drops":"土波利","Poporing":"毒波利","Lunatic":"瘋兔",
+  "Rocker":"蝗蟲","Spore":"孢子","Poison Spore":"毒孢子","Smokie":"浣熊","Willow":"樹精",
+  "Familiar":"蝙蝠","Savage Babe":"小野豬","Baby Desert Wolf":"小沙漠之狼","Dokebi":"鬼怪",
+  "Munak":"士兵骷髏","Bon Gun":"殭屍","Bongun":"殭屍","Sohee":"妖仙女","Nine Tail":"九尾狐",
+  "Cat o' Nine Tail":"貓又","Hyegun":"惠根","Angeling":"天使波利","Mastering":"大波利",
+  "Moonlight":"月夜貓","Petite":"飛龍","Whisper":"幽靈","Goblin Leader":"哥布林首領",
+  "Dark Snake Lord":"黑蛇王",
+  // MVP / 首領
+  "Poring King":"波利之王","Golden Thief Bug":"黃金蟲","Drake":"海盜之王","Kraken":"魔鬼大烏賊",
+  "Orc Hero":"獸人英雄","Orc Lord":"獸人酋長","Osiris":"俄塞里斯","Baphomet":"巴風特",
+  "Dark Lord":"黑暗之王","Eddga":"虎王","Mistress":"蜂后","Phreeoni":"皮里恩","Maya":"蟻后",
+  "Stormy Knight":"風暴騎士","Turtle General":"烏龜將軍","Doppelganger":"達克萊",
+  "Lord of Death":"死靈騎士","Bacsojin":"白素貞","White Lady":"白素貞","Deviling":"惡魔波利",
+  "Ghostring":"鬼波利","Bloody Knight":"血腥騎士","Dark Illusion":"黑暗幻影",
+  // 常見魔物
+  "Chonchon":"綠棉蟲","Pupa":"蟲蛹","Fabre":"綠棉蟲幼蟲","Pecopeco":"大嘴鳥","Pecopeco Egg":"大嘴鳥蛋",
+  "Condor":"禿鷹","Creamy":"克瑞米","Yoyo":"猴子","Orc Warrior":"獸人戰士","Orc Lady":"獸人女戰士",
+  "Orc Archer":"獸人弓箭手","Orc Skeleton":"獸人骷髏","Orc Zombie":"獸人殭屍","Skeleton":"骷髏",
+  "Zombie":"殭屍","Ghoul":"食屍鬼","Mummy":"木乃伊","Isis":"伊絲絲","Anubis":"阿努比斯",
+  "Pasana":"帕莎納","Minorous":"牛頭怪","Marduk":"馬杜克","Ancient Mummy":"遠古木乃伊",
+  "Argos":"阿爾戈斯","Argiope":"阿吉歐佩","Bigfoot":"大腳熊","Cornutus":"獨角蟲","Cramp":"克藍普",
+  "Dokebi":"鬼怪","Deviace":"惡魔魚","Alice":"愛麗絲","Deviruchi":"小惡魔","Dullahan":"無顱武士",
+  "Shinobi":"忍者","Marionette":"瑪莉安","Medusa":"梅杜莎","Succubus":"魅魔","Incubus":"夢魔",
+  "Nightmare Terror":"夢魘","Teddy Bear":"泰迪熊","Imp":"小惡魔","Leaf Cat":"葉貓",
+  "Loli Ruri":"蘿莉女僕","Zealotus":"齊羅特斯","Diabolic":"迪亞波羅","Stone Shooter":"石頭射手",
+  "Wicked Nymph":"妖精","Miyabi Ningyo":"雅人偶","Dancing Dragon":"舞龍","Chung E":"嫦娥",
+  "Evil Druid":"邪惡德魯伊","Wraith":"怨靈","Wraith Dead":"死亡怨靈","Abysmal Knight":"深淵騎士",
+  "Khalitzburg":"卡利斯伯格","Raydric":"雷迪克","Raydric Archer":"雷迪克弓箭手","Joker":"小丑",
+  "Mimic":"寶箱怪","Penomena":"佩諾米娜","Plankton":"浮游生物","Marin":"馬林","Vadon":"螃蟹",
+  "Cornutus":"獨角蟲","Thara Frog":"青蛙","Roda Frog":"羅達蛙","Hydra":"九頭蛇","Kukre":"庫克雷",
+  "Pirate Skel":"海盜骷髏","Marc":"海馬","Obeaune":"人魚","Swordfish":"劍魚","Phen":"水母",
+  "Strouf":"斯特勞夫","Sage Worm":"賢者之蟲","Merman":"魚人","Dragon Fly":"蜻蜓",
+  "Goblin":"哥布林","Kobold":"狗頭人","Mantis":"螳螂","Horn":"獨角仙","Thief Bug":"盜蟲",
+  "Andre":"螞蟻","Deniro":"紅螞蟻","Piere":"綠螞蟻","Vitata":"維塔塔","Giearth":"吉爾特",
+  "Wormtail":"蟲尾","Steel Chonchon":"鋼鐵綠棉蟲","Hunter Fly":"獵蠅","Mist Case":"霧箱",
+  "Desert Wolf":"沙漠之狼","Desert Wolf Baby":"小沙漠之狼","Frilldora":"蜥蜴","Hode":"蚯蚓",
+  "Magnolia":"平底鍋","Scorpion":"蠍子","Side Winder":"響尾蛇","Muka":"仙人掌","Metaller":"金屬蝗蟲",
+  "Sandman":"睡魔","Anacondaq":"蟒蛇","Stem Worm":"莖蟲","Dryad":"樹妖","Wootan Fighter":"烏坦戰士",
+  "Wootan Shooter":"烏坦射手","Parasite":"寄生蟲","Stone Shooter":"石頭射手","Wood Goblin":"木哥布林",
+  "Les":"萊斯","Mavka":"瑪芙卡","Uzhas":"烏札斯","Baba Yaga":"芭芭雅嘎","Enchanted Peach Tree":"桃樹精",
+  // 常見英文 UI（精確詞彙）
+  "Inventory":"背包","Equipment":"裝備","Character":"角色","Skill":"技能","Skills":"技能",
+  "Quest":"任務","Shop":"商店","Storage":"倉庫","Party":"隊伍","Guild":"公會","Settings":"設定",
+  "Start Game":"開始遊戲","Loading":"載入中","Level":"等級","Experience":"經驗值","Health":"生命值",
+  "Attack":"攻擊","Defense":"防禦","Critical":"暴擊","Dodge":"閃避","Accuracy":"命中",
+};
+const GM_I18N_KEYS = Object.keys(GM_I18N).sort((a, b) => b.length - a.length);
+const GM_I18N_RE = new RegExp(
+  "(?<![A-Za-z])(?:" +
+  GM_I18N_KEYS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") +
+  ")(?![A-Za-z])", "g");
+const GM_SKIP_SEL = "#gm-panel,#gm-btn,#chat-log,#lobby-chat,#chat-form,#tr-log,#chr-log," +
+  "input,textarea,select,[contenteditable='true'],script,style,canvas";
+function gmTranslateText(s) {
+  return s.replace(GM_I18N_RE, m => GM_I18N[m] ?? m);
+}
+function gmTranslateNode(root) {
+  if (!root || root.nodeType !== 1) return;
+  if (root.closest?.(GM_SKIP_SEL)) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: n => {
+      const p = n.parentElement;
+      if (!p || p.closest(GM_SKIP_SEL)) return NodeFilter.FILTER_REJECT;
+      return /[A-Za-z]/.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const t = gmTranslateText(n.nodeValue);
+    if (t !== n.nodeValue) n.nodeValue = t;
+  }
+  for (const el of root.querySelectorAll?.("[title],[placeholder]") ?? []) {
+    if (el.closest(GM_SKIP_SEL)) continue;
+    for (const attr of ["title", "placeholder"]) {
+      const v = el.getAttribute(attr);
+      if (v && GM_I18N[v.trim()]) el.setAttribute(attr, GM_I18N[v.trim()]);
+    }
+  }
+}
+let gmI18nQueued = false;
+const gmI18nObserver = new MutationObserver(muts => {
+  if (gmI18nQueued) return;
+  gmI18nQueued = true;
+  requestAnimationFrame(() => {
+    gmI18nQueued = false;
+    for (const m of muts) {
+      if (m.type === "characterData") gmTranslateNode(m.target.parentElement);
+      for (const n of m.addedNodes) if (n.nodeType === 1) gmTranslateNode(n);
+    }
+  });
+});
+gmTranslateNode(document.body);
+gmI18nObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
