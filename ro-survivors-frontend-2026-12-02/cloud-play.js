@@ -3,7 +3,7 @@ const renewMs = 25000;
 const playMs = 58000;
 const handoffGraceMs = 4200;
 
-export function createCloudPlay({getClient, storageKey, label, setPlayBlocked, retry, exit, flush, confirmedImports}) {
+export function createCloudPlay({getClient, storageKey, label, setPlayBlocked, retry, exit, flush, confirmedImports, onLeaseChange, onFriend}) {
   const dialog = document.getElementById("cloud-device");
   const again = dialog.querySelector("#cloud-device-retry");
   const leave = dialog.querySelector("#cloud-device-exit");
@@ -159,8 +159,11 @@ export function createCloudPlay({getClient, storageKey, label, setPlayBlocked, r
     if (player !== identity) return;
     let joined = false;
     channel = getClient().channel("ro-play:" + identity.owner, {config: {private: true}});
+    if (onFriend) channel.on("broadcast", {event: "friend"}, ({payload}) => {
+      if (player === identity && valid() && !transferring()) onFriend(payload);
+    });
     channel.on("broadcast", {event: "prepare"}, ({payload}) => {
-      void prepare(identity, payload?.request);
+      if (flush) void prepare(identity, payload?.request);
     }).on("broadcast", {event: "moved"}, ({payload}) => {
       if (player !== identity || !payload?.request || payload.request === completed) return;
       if (outgoing === payload.request) void acquire();
@@ -187,7 +190,7 @@ export function createCloudPlay({getClient, storageKey, label, setPlayBlocked, r
     if (owner) block("syncBusy");
     else unblock();
     // Wait for the Supabase Auth callback to release its session lock.
-    if (owner && flush) {
+    if (owner && (flush || onFriend)) {
       const identity = player;
       setTimeout(() => listen(identity), 0);
     }
@@ -208,6 +211,7 @@ export function createCloudPlay({getClient, storageKey, label, setPlayBlocked, r
       lease = data.lease_id;
       nextCheck = started + renewMs;
       expires = started + playMs;
+      if (lease !== previous) onLeaseChange?.();
       clearTimeout(timer);
       timer = setTimeout(() => {
         lose("deviceOffline");
@@ -264,6 +268,14 @@ export function createCloudPlay({getClient, storageKey, label, setPlayBlocked, r
     }
   }
 
+  // While the focused login field is being replaced, Escape can target the
+  // document instead of the modal. Do not open game options behind it.
+  window.addEventListener("keydown", event => {
+    if (dialog.open && event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
   dialog.oncancel = event => event.preventDefault();
   dialog.onkeydown = event => event.stopPropagation();
   again.onclick = () => {

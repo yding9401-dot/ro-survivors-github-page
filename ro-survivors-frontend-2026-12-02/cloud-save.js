@@ -142,7 +142,11 @@ async function loadConfig() {
     if (!key) return null;
     return {
       url: url.href.replace(/\/$/, ""), publishableKey, emailSender, sharedPassword,
+      // The offline launcher can serve a copy configured for a different site.
+      // Its origin cannot authenticate against that site's game gateway.
+      preferLogin: !allowedOrigins || allowedOrigins.includes(location.origin),
       emailRedirectTo, emailSubject, friendsEnabled: friendsEnabled === true,
+      townFriendsEnabled: settings.townFriendsEnabled === true && settings.saveProtection === true,
       saveProtection: settings.saveProtection === true,
       confirmedImports: settings.saveProtection === true && settings.confirmedImports === true,
       liveHandoff: settings.liveHandoff === true,
@@ -222,8 +226,13 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
   let busy = false;
   let accountGeneration = 0;
   let splashTab = "guest";
+  const playButton = document.getElementById("sp-play");
+  let pendingEntry;
+  const gameReady = new MutationObserver(enterCharacters);
   const play = config.saveProtection ? createCloudPlay({
     getClient: () => client, storageKey, label, setPlayBlocked, confirmedImports: config.confirmedImports,
+    onLeaseChange: () => friends?.refreshTown(),
+    onFriend: config.townFriendsEnabled && config.friendsEnabled ? event => friends?.receiveTown(event) : null,
     flush: config.liveHandoff ? flushForHandoff : null,
     retry: () => run(() => synchronize(true)),
     exit: () => run(signOut),
@@ -232,7 +241,10 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     translate,
     getClient: () => client,
     getOwner: () => user?.id,
+    getPlayerId: config.townFriendsEnabled ? () => play.valid() && playerId : null,
     canOpenAccount: canManage,
+    accountLabel: label,
+    savePlayerId,
     openAccount: () => openers.find(button => button.getClientRects().length)?.click(),
   }) : null;
 
@@ -341,8 +353,10 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     download.replaceChildren();
   }
 
-  function selectSplashTab(value) {
+  function selectSplashTab(value, connectNow = true) {
     if (value === splashTab) return;
+    pendingEntry = undefined;
+    gameReady.disconnect();
     splashTab = value;
     resetAccountView();
     for (const tab of tabs) {
@@ -361,14 +375,28 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
       splashPanels[value].append(formBody, actions);
     }
     render();
-    if (value !== "guest" && !client) void run(connect);
+    if (connectNow && value !== "guest" && !client) void run(connect);
   }
 
   function finishSplashSignIn(generation) {
-    if (splashTab !== "guest" && accountGeneration === generation) {
-      selectSplashTab("guest");
-      guestTab.focus({preventScroll: true});
+    if (!user || splashTab === "guest" || accountGeneration !== generation || dialog.open) return;
+    pendingEntry = user.id;
+    enterCharacters();
+  }
+
+  // Both a restored session and a new sign-in can finish before the game loads
+  // or while another device still owns the save. Use the normal Play path once.
+  function enterCharacters() {
+    if (!pendingEntry || pendingEntry !== user?.id || busy || syncPromise || dialog.open ||
+        splash.matches(".hidden, .menu, .leaving") || splashTab === "guest") return;
+    if (play && (!play.valid() || play.blocked() || play.transferring())) return;
+    if (syncState && syncState.key !== "synced") return;
+    if (!playButton.classList.contains("ready") || playButton.disabled) {
+      gameReady.observe(playButton, {attributes: true, attributeFilter: ["class", "disabled"]});
+      return;
     }
+    selectSplashTab("guest");
+    playButton.click();
   }
 
   function showAccountView(view) {
@@ -624,13 +652,17 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
       if (error?.name !== "AbortError") result(guardError(error) ?? fallback, true);
     } finally {
       busy = false;
+      enterCharacters();
       render();
       if (urgentPending) queueImportant();
     }
   }
 
   function setUser(next) {
-    if (user?.id !== next?.id) {
+    const changed = user?.id !== next?.id;
+    if (changed) {
+      pendingEntry = undefined;
+      gameReady.disconnect();
       play?.reset(next?.id);
       clearTimeout(urgentTimer);
       urgentTimer = undefined;
@@ -653,6 +685,7 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
       backupLink = undefined;
     }
     user = next;
+    if (changed) friends?.refreshTown();
     document.body.classList.toggle("cloud-player", Boolean(user));
     renderProfileName();
   }
@@ -670,6 +703,7 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
   }
 
   async function connect() {
+    const generation = accountGeneration;
     if (!client) {
       client = await createAccountClient({storageKey});
       client.auth.onAuthStateChange((_, session) => {
@@ -686,7 +720,10 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     }
     const {session} = check(await client.auth.getSession());
     setUser(session?.user);
-    if (user) await onSignedIn();
+    if (user) {
+      await onSignedIn();
+      finishSplashSignIn(generation);
+    }
   }
 
   async function onSignedIn() {
@@ -816,22 +853,36 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     const generation = authGeneration;
     const row = check(await client.from(profiles).select("handle").eq("owner_id", owner).maybeSingle());
     if (user?.id !== owner || authGeneration !== generation) return;
-    playerId = row?.handle ?? null;
+    const next = row?.handle ?? null;
+    if (playerId !== next) {
+      playerId = next;
+      friends?.refreshTown();
+    }
     renderProfileName();
   }
 
-  async function choosePlayerId(value) {
+  async function savePlayerId(value) {
     const owner = user.id;
+    const generation = authGeneration;
     const handle = value.toLowerCase();
     const response = await client.from(profiles).insert({handle}).select("handle").single();
-    if (user?.id !== owner) return;
+    if (user?.id !== owner || generation !== authGeneration) return;
     if (response.error?.code === "23505") {
+      // Another device may have set this account's permanent ID first.
       await loadPlayerId();
-      if (playerId) accountView = "account";
-      else result("playerIdTaken", true);
-      return;
+      if (user?.id !== owner || generation !== authGeneration) return;
+    } else {
+      playerId = check(response).handle;
+      friends?.refreshTown();
+      renderProfileName();
     }
-    playerId = check(response).handle;
+    return playerId;
+  }
+
+  async function choosePlayerId(value) {
+    const handle = await savePlayerId(value);
+    if (handle === undefined) return;
+    if (!handle) return result("playerIdTaken", true);
     accountView = "account";
     result("playerIdSaved");
   }
@@ -1039,6 +1090,7 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     }).finally(() => {
       syncPromise = undefined;
       if (current() && checked) play?.ready(syncState?.key === "connection");
+      if (current() && checked) enterCharacters();
       if (checked) render();
       if (urgentPending && !busy) queueImportant();
     });
@@ -1252,10 +1304,11 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     window.addEventListener("pageshow", event => { if (event.persisted) registerTab(); });
     window.addEventListener("pagehide", () => tabLock.abort());
   }
-  render();
+  if (config.preferLogin) selectSplashTab("login", false);
+  else render();
 
-  // Reuse the existing account session even if the player never opens the cloud dialog.
-  if (localStorage.getItem(storageKey)) {
+  // Let the guest tab remain usable while the saved session is checked.
+  if (config.preferLogin || localStorage.getItem(storageKey)) {
     let queued;
     const deferPlay = event => {
       event.stopImmediatePropagation();
@@ -1264,7 +1317,7 @@ export async function installCloudSave({translate, canManage, canRestore, readLo
     for (const button of startButtons) button.addEventListener("click", deferPlay, true);
     void run(connect).finally(() => {
       for (const button of startButtons) button.removeEventListener("click", deferPlay, true);
-      if (!dialog.open) queued?.click();
+      if (!dialog.open && splashTab === "guest") queued?.click();
     });
   }
 }

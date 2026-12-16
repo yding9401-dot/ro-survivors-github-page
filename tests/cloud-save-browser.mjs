@@ -233,7 +233,7 @@ async function verifyManualImport(base) {
   const page = await startDevice(base, {width: 1280, height: 900}, oldCharacter, true, protection);
   const dialog = await passwordLogin(page, resetPassword);
   await dialog.locator("#cloud-save-close").click();
-  await page.locator("#sp-play").click();
+  assert.ok(await page.locator("#charselect").isVisible());
   const imported = structuredClone(row.save);
   imported.data[charactersKey] = Array.from({length: 8}, (_, slot) => ({
     ...character("hero-" + slot, "Hero" + slot), slot, level: 22, jobLevel: 30,
@@ -252,7 +252,9 @@ async function verifyManualImport(base) {
   await dialog.getByText(/確認後會先將原本的雲端存檔/).waitFor();
   await dialog.getByRole("button", {name: "取消"}).click();
   await page.reload({waitUntil: "domcontentloaded"});
-  await openCloudAccount(page);
+  await page.locator("#sp-login-panel").getByText(/已匯入本機/).waitFor();
+  assert.ok(await page.locator("#charselect").isHidden());
+  await page.locator("#sp-login-panel").getByRole("button", {name:"雲端存檔"}).click();
   await dialog.getByText(/要上傳匯入的存檔/).waitFor();
   await preview();
   await setName(page, "RevisedHero");
@@ -365,8 +367,10 @@ async function verifyProtectedSaves(base) {
   await blocker.getByText(/其他裝置或分頁/).waitFor();
   await second.keyboard.press("Escape");
   assert.ok(await blocker.isVisible());
+  assert.ok(await second.locator("#options").isHidden());
   assert.equal(await storedName(second), undefined);
-  await first.locator("#sp-cloud").click();
+  assert.ok(await second.locator("#charselect").isHidden());
+  await first.locator("#save-cloud").click();
   await cloud.getByRole("button", {name: "登出"}).click();
   await checkPasswordLogin(cloud);
   await blocker.getByRole("button", {name: "重試"}).click();
@@ -432,8 +436,8 @@ async function passwordLogin(page, credential, wrongFirst = false) {
 }
 
 async function openCloudAccount(page) {
-  await page.locator("#sp-cloud-identity").filter({hasText: email}).waitFor();
-  await page.locator("#sp-cloud").click();
+  await page.locator("#charselect:not(.hidden)").waitFor({timeout: 60000});
+  await page.locator("#save-cloud").click();
   const dialog = page.locator("#cloud-save");
   await dialog.getByText(email, {exact: true}).waitFor();
   return dialog;
@@ -526,7 +530,10 @@ try {
   const loginTab = tabs.getByRole("tab", {name: "登入"});
   const registerTab = tabs.getByRole("tab", {name: "註冊"});
   assert.deepEqual(await tabs.getByRole("tab").allTextContents(), ["訪客", "登入", "註冊"]);
-  assert.equal(await origin.locator("#sp-play").isVisible(), true);
+  assert.equal(await loginTab.getAttribute("aria-selected"), "true");
+  assert.ok(await origin.locator("#sp-play").isHidden());
+  await loginTab.press("ArrowLeft");
+  assert.ok(await origin.locator("#sp-play").isVisible());
   await guestTab.press("ArrowRight");
   assert.equal(await loginTab.getAttribute("aria-selected"), "true");
   assert.equal(await origin.locator("#sp-play").isHidden(), true);
@@ -589,13 +596,14 @@ try {
   assert.equal(await origin.locator("#pb-name").textContent(), "已登入");
   assert.equal(password, firstPassword);
   assert.equal(row.save.data[charactersKey][0].name, oldCharacter.name);
-  assert.equal(await guestTab.getAttribute("aria-selected"), "true");
+  assert.ok(await origin.locator("#charselect").isVisible());
   await created.getByRole("button", {name: "登出"}).click();
   await checkPasswordLogin(created);
   await created.getByRole("button", {name: "註冊帳號"}).click();
   await created.getByRole("button", {name: "返回登入"}).click();
   await checkPasswordLogin(created);
   await created.locator("#cloud-save-close").click();
+  await origin.reload({waitUntil: "domcontentloaded"});
   await origin.setViewportSize({width: 1280, height: 900});
 
   console.log("Automatically backing up after password sign-in");
@@ -638,7 +646,7 @@ try {
   const cloudRevision = row.revision;
 
   await destination.context().setOffline(false);
-  await destination.locator("#sp-cloud").click();
+  await destination.locator("#save-cloud").click();
   await restore.getByText(conflict).waitFor();
   assert.equal(await storedName(destination), "OfflineHero");
   assert.equal(row.revision, cloudRevision);
@@ -664,7 +672,7 @@ try {
   await destination.reload({waitUntil: "domcontentloaded"});
   await destination.waitForFunction(key => JSON.parse(localStorage.getItem(key) ?? "[]")[0]?.name === "LatestHero",
     charactersKey, {timeout: 25000});
-  await destination.locator("#sp-play").click({timeout: 120000});
+  await destination.locator("#charselect:not(.hidden)").waitFor({timeout: 120000});
   await destination.locator("#slots").getByText(/LatestHero/).waitFor();
   const profileName = destination.locator("#pb-name");
   await profileName.filter({hasText: claimedId}).waitFor();
@@ -708,7 +716,7 @@ try {
   console.log("Rejecting a cloud update that loses a revision race");
   raceOnWrite = true;
   await setName(origin, "ConcurrentHero");
-  await origin.locator("#sp-guest-panel .cloud-sync-status").getByText(conflict).waitFor();
+  await origin.locator("#charselect .cloud-sync-status").getByText(conflict).waitFor();
   assert.equal(row.save.data[charactersKey][0].name, "RemoteRaceHero");
   assert.equal(await storedName(origin), "ConcurrentHero");
   await origin.context().close();

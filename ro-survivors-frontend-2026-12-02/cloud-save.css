@@ -183,6 +183,12 @@ body:not(.ro-game-friends-enabled) #town-friends {
   min-width: 0;
 }
 
+#friends-lists > .ro-btn {
+  width: 100%;
+  margin: 0;
+  font-size: inherit;
+}
+
 #game-friends input {
   min-width: 0;
 }
